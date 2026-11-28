@@ -8866,7 +8866,7 @@ const syncCityButtons=()=>{
   const can=!!c&&(local||(!!me.uid&&(c.owner_id===me.uid||isStaff()||isCityEditor(c.id))));
   box.classList.toggle('hidden',!can);
   delBtn.classList.toggle('hidden',!local);
-  if(local)$('viActions').classList.add('hidden');
+  if(local)$('viActions').classList.remove('hidden');
 };
 
 const fetchAll=async(table,col,val)=>{
@@ -8988,43 +8988,161 @@ renderCity=function(){
   syncCityButtons();
 };
 
-const localEntry=()=>readLocal().find(x=>x.lid===currentId);
-const localEntTypes=t=>(t||[]).map(x=>IMP_TYPE[x]||x).filter(x=>ENT_TYPES.some(y=>y.key===x)).slice(0,5);
-['loadEnterprises','loadVehicles','loadCityRoutes','loadPhotos'].forEach(n=>{
-  const f=window[n];
-  window[n]=function(){
-    if(isLocal(currentId)){
-      const e=localEntry();
-      const b=e&&e.backup;
-      if(n==='loadEnterprises'){
-        enterprises=b?(b.systems||[]).map(s=>({
-          id:s.id,city_id:currentId,owner_id:null,name:s.name,
-          transport_types:localEntTypes(s.types),
-          status:(k=>ENT_STATUSES.some(x=>x.key===k)?k:'active')(IMP_ENT_STATUS[s.sysStatus]||s.sysStatus),
-          founded_year:yearOrNull(s.founded),
-          reorganizations:null,
-          note:[s.depots,s.note].filter(x=>x&&String(x).trim()).join('\n')||null
-        })):[];
-        renderEnterprises();
+/* ===== локальне редагування, поки БД недоступна ===== */
+const LOCAL_TABLES=['enterprises','vehicles','routes','photos'];
+const nid=p=>p+'_'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const okType=k=>ENT_TYPES.some(t=>t.key===k);
+const REV_ST={};Object.keys(IMP_STATUS).forEach(k=>{REV_ST[IMP_STATUS[k]]=k});
+const likeRe=p=>new RegExp('^'+String(p).replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/%/g,'.*').replace(/_/g,'.')+'$','i');
+const cell=v=>String(v==null?'':v);
+
+const entToRow=(s,lid)=>({id:s.id,city_id:lid,owner_id:null,name:s.name,
+  transport_types:(s.types||[]).map(x=>IMP_TYPE[x]||x).filter(okType).slice(0,5),
+  status:(k=>ENT_STATUSES.some(x=>x.key===k)?k:'active')(IMP_ENT_STATUS[s.sysStatus]||s.sysStatus),
+  founded_year:yearOrNull(s.founded),reorganizations:s.reorg||null,
+  note:[s.depots,s.note].filter(x=>x&&String(x).trim()).join('\n')||null});
+const rowToEnt=(r,lid)=>({id:r.id,cityId:lid,name:r.name,types:r.transport_types||[],sysStatus:r.status||'active',
+  founded:r.founded_year==null?'':String(r.founded_year),depots:'',note:r.note||'',reorg:r.reorganizations||''});
+
+const vehToRow=(v,lid)=>({id:v.id,city_id:lid,enterprise_id:v.systemId,owner_id:null,
+  fleet_no:v.num||'',extra_no:v.extra_num||null,plate_no:v.gos_num||null,
+  vehicle_type:(k=>okType(k)?k:'bus')(IMP_TYPE[v.type]||v.type),
+  model:v.model||'Невідома модель',factory_no:v.serial||null,build_year:yearOrNull(v.year),vin:v.vin||null,
+  start_date:v.start_date||null,arrived:v.arrived||null,written_off:v.decommissioned||null,
+  status:IMP_STATUS[v.status]||'active',
+  note:[v.note,v.routes&&String(v.routes).trim()?'Маршрути: '+String(v.routes).trim():''].filter(Boolean).join('. ')||null});
+const rowToVeh=r=>({id:r.id,systemId:r.enterprise_id,num:r.fleet_no||'',extra_num:r.extra_no||'',gos_num:r.plate_no||'',
+  type:r.vehicle_type,model:r.model||'',serial:r.factory_no||'',year:r.build_year==null?'':String(r.build_year),vin:r.vin||'',
+  start_date:r.start_date||'',arrived:r.arrived||'',decommissioned:r.written_off||'',
+  status:REV_ST[r.status]||r.status||'active',note:r.note||'',routes:''});
+
+const TB={
+  enterprises:{key:'systems',toRow:entToRow,fromRow:rowToEnt,newId:'lent'},
+  vehicles:{key:'vehicles',toRow:vehToRow,fromRow:rowToVeh,newId:'lv'},
+  routes:{key:'routes',toRow:(r,lid)=>({...r,city_id:lid}),fromRow:r=>{const {city_id,...x}=r;return x},newId:'lr'}
+};
+
+const runLocal=(table,st)=>{
+  const list=readLocal();
+  let dirty=false;
+  list.forEach(e=>{
+    const b=e.backup;b.routes=b.routes||[];
+    (b.vehicles||[]).forEach(v=>{if(!v.id){v.id=nid('lv');dirty=true}});
+    (b.systems||[]).forEach(s=>{if(!s.id){s.id=nid('lent');dirty=true}});
+  });
+  const pass=r=>st.filters.every(f=>f(r));
+  const save=()=>dirty&&!writeLocal(list)?{data:null,error:{message:'Не вдалося зберегти локально: сховище браузера переповнене'}}:null;
+
+  if(table==='photos')return {data:st.single?null:[],error:null};
+
+  if(table==='cities'){
+    const p=st.payload||{};
+    list.forEach(e=>{
+      if(!pass({id:e.lid}))return;
+      const c=e.backup.cities[0];
+      if('name' in p)c.name=String(p.name).replace(/\s*\(локально\)\s*$/,'');
+      if('country' in p)c.country=p.country||'';
+      if('region' in p)c.region=p.region||'';
+      if('population' in p)c.population=p.population==null?'':p.population;
+      if('founded_year' in p)c.year=p.founded_year==null?'':String(p.founded_year);
+      if('area_km2' in p)c.area=p.area_km2==null?'':p.area_km2;
+      if('author_contacts' in p)c.website=p.author_contacts||'';
+      if('description' in p)c.desc=p.description||'';
+      dirty=true;
+    });
+    return save()||{data:[],error:null};
+  }
+
+  const T=TB[table];
+  const result=[];
+  if(st.op==='insert'){
+    (Array.isArray(st.payload)?st.payload:[st.payload]).forEach(row=>{
+      const e=list.find(x=>x.lid===row.city_id);
+      if(!e)return;
+      const r={...row,id:row.id||nid(T.newId)};
+      (e.backup[T.key]=e.backup[T.key]||[]).push(T.fromRow(r,e.lid));
+      result.push(r);dirty=true;
+    });
+  }else{
+    list.forEach(e=>{
+      const keep=[];
+      (e.backup[T.key]||[]).forEach(item=>{
+        const row=T.toRow(item,e.lid);
+        if(!pass(row)){keep.push(item);return}
+        if(st.op==='select'){result.push(row);keep.push(item)}
+        else if(st.op==='update'){const m={...row,...st.payload};keep.push(T.fromRow(m,e.lid));result.push(m);dirty=true}
+        else if(st.op==='delete'){result.push(row);dirty=true}
+      });
+      if(st.op!=='select')e.backup[T.key]=keep;
+      if(st.op==='delete'&&table==='enterprises'){
+        const gone=new Set(result.map(r=>r.id));
+        e.backup.vehicles=(e.backup.vehicles||[]).filter(v=>!gone.has(v.systemId));
+        e.backup.routes=(e.backup.routes||[]).filter(r=>!gone.has(r.enterprise_id));
       }
-      if(n==='loadVehicles'){
-        vehicles=(b&&curEnt)?(b.vehicles||[]).filter(v=>v.systemId===curEnt.id).map((v,i)=>({
-          id:'localv_'+i,city_id:currentId,enterprise_id:v.systemId,
-          fleet_no:v.num||'',extra_no:v.extra_num||null,plate_no:v.gos_num||null,
-          vehicle_type:(k=>ENT_TYPES.some(t=>t.key===k)?k:'bus')(IMP_TYPE[v.type]||v.type),
-          model:v.model||'Невідома модель',factory_no:v.serial||null,
-          build_year:yearOrNull(v.year),vin:v.vin||null,
-          start_date:v.start_date||null,arrived:v.arrived||null,written_off:v.decommissioned||null,
-          status:IMP_STATUS[v.status]||'active',note:v.note||null
-        })):[];
-        $('vehEmpty').textContent='ТС поки немає';
-        renderVehicles();
-      }
-      return Promise.resolve();
-    }
-    return f.apply(this,arguments);
+    });
+  }
+  const err=save();
+  if(err)return err;
+  let data=st.lim!=null?result.slice(0,st.lim):result;
+  if(st.single){
+    data=data[0]||null;
+    if(!data&&st.single==='one')return {data:null,error:{message:'Не знайдено'}};
+  }
+  return {data,error:null};
+};
+
+const lq=table=>{
+  const st={op:'select',filters:[],payload:null,single:null,lim:null};
+  const q={
+    select(){return px},
+    insert(p){st.op='insert';st.payload=p;return px},
+    upsert(p){st.op='insert';st.payload=p;return px},
+    update(p){st.op='update';st.payload=p||{};return px},
+    delete(){st.op='delete';return px},
+    eq(c,v){st.filters.push(r=>cell(r[c])===cell(v));return px},
+    neq(c,v){st.filters.push(r=>cell(r[c])!==cell(v));return px},
+    in(c,a){st.filters.push(r=>(a||[]).includes(r[c]));return px},
+    like(c,p){const re=likeRe(p);st.filters.push(r=>re.test(cell(r[c])));return px},
+    ilike(c,p){const re=likeRe(p);st.filters.push(r=>re.test(cell(r[c])));return px},
+    or(s){
+      const parts=[];
+      String(s).replace(/([a-z_]+)\.(eq|ilike|like)\.("(?:[^"\\]|\\.)*"|[^,]*)/g,(m,c,op,v)=>{parts.push([c,op,v.replace(/^"|"$/g,'').replace(/\\(.)/g,'$1')])});
+      st.filters.push(r=>!parts.length||parts.some(([c,op,v])=>op==='eq'?cell(r[c])===v:likeRe(v).test(cell(r[c]))));
+      return px;
+    },
+    limit(n){st.lim=n;return px},
+    maybeSingle(){st.single='maybe';return px},
+    single(){st.single='one';return px},
+    then(a,b){return Promise.resolve().then(()=>runLocal(table,st)).then(a,b)}
   };
-});
+  const px=new Proxy(q,{get:(t,k)=>k in t?t[k]:()=>px});
+  return px;
+};
+
+const origFrom=db.from.bind(db);
+db.from=function(t){
+  if(offline&&LOCAL_TABLES.includes(t))return lq(t);
+  if(t==='cities'){
+    const real=origFrom(t);
+    const u=real.update.bind(real);
+    real.update=p=>offline&&isLocal(editingId)?lq('cities').update(p):u(p);
+    return real;
+  }
+  return origFrom(t);
+};
+
+const realGS=db.auth.getSession.bind(db.auth);
+db.auth.getSession=async function(){
+  const r=await realGS();
+  if(r&&r.data&&r.data.session)return r;
+  return offline?{data:{session:{user:{id:'local_user'}}},error:null}:r;
+};
+
+const baseCanEdit=canEditEnt;
+canEditEnt=function(){
+  const c=cities.find(x=>x.id===currentId);
+  return (offline&&!!c&&isLocal(c.id))||baseCanEdit.apply(this,arguments);
+};
 
 loadBtn.addEventListener('click',()=>fileIn.click());
 fileIn.addEventListener('change',async e=>{
