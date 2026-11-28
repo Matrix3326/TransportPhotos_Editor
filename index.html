@@ -8805,8 +8805,227 @@ async function compressAllPhotos(log){
     await compressAllPhotos(t=>{msg.textContent=t});
     btn.disabled=false;
   });
-  $('openRequests').addEventListener('click',()=>btn.classList.toggle('hidden',me.role!=='owner'));
+$('openRequests').addEventListener('click',()=>btn.classList.toggle('hidden',me.role!=='owner'));
 })();
+(function(){
+const LS_KEY='tpe_local_cities_v1';
+const FORMATS=['transphoto_sttst_v1','transphoto_backup_v1'];
+let offline=false;
+let dismissed=false;
+const isLocal=id=>String(id||'').indexOf('local_')===0;
+const readLocal=()=>{try{const a=JSON.parse(localStorage.getItem(LS_KEY)||'[]');return Array.isArray(a)?a:[]}catch(e){return[]}};
+const writeLocal=a=>{try{localStorage.setItem(LS_KEY,JSON.stringify(a));return true}catch(e){return false}};
+const numOrNull=v=>{const t=String(v==null?'':v).replace(/\s/g,'');const n=Number(t);return t===''||isNaN(n)?null:n};
+const yearOrNull=v=>{const m=String(v==null?'':v).match(/(\d{4})\s*$/);return m?Number(m[1]):null};
+const fileName=n=>(String(n||'city').replace(/[\\\/:*?"<>|]+/g,'_').trim()||'city')+'.json';
+const toCity=e=>{
+  const c=e.backup.cities[0];
+  return{id:e.lid,owner_id:null,name:c.name+' (локально)',country:c.country||'—',region:c.region||null,population:numOrNull(c.population),founded_year:yearOrNull(c.year),area_km2:numOrNull(c.area),author_contacts:c.website||null,description:c.desc||null,is_published:true,submitted:false};
+};
+const pingDb=async()=>{
+  try{
+    const r=await Promise.race([db.from('cities').select('id').limit(1),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),6000))]);
+    return !r.error;
+  }catch(e){return false}
+};
+const makeBar=bg=>{
+  const b=document.createElement('div');
+  b.style.cssText='display:none;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 20px;margin:10px 20px 0;border-radius:10px;font-size:14px;color:#fff;background:'+bg;
+  document.body.insertBefore(b,document.body.firstChild);
+  return b;
+};
+const mkBtn=t=>{const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=t;return b};
+const offBar=makeBar('#b45309');
+const impBar=makeBar('#1d4ed8');
+offBar.textContent='База даних недоступна. Локальний режим: завантажте файл збереження, щоб додати місто.';
+const loadBtn=mkBtn('Завантажити файл збереження');
+loadBtn.id='offlineLoad';
+loadBtn.classList.add('hidden');
+const fileIn=document.createElement('input');
+fileIn.type='file';
+fileIn.accept='.json,application/json';
+fileIn.hidden=true;
+$('guest').before(loadBtn,fileIn);
+const box=document.createElement('div');
+box.className='cv-act hidden';
+const saveBtn=mkBtn('Зберегти у файл');
+saveBtn.classList.add('dark');
+const delBtn=mkBtn('Видалити локальне місто');
+delBtn.classList.add('danger','hidden');
+box.append(saveBtn,delBtn);
+$('viActions').before(box);
+
+const applyUi=()=>{
+  loadBtn.classList.toggle('hidden',!offline);
+  offBar.style.display=offline?'flex':'none';
+  ['openLogin','openRegister','openCreateCity'].forEach(id=>{const el=$(id);if(el)el.style.display=offline?'none':''});
+};
+
+const syncCityButtons=()=>{
+  const c=cities.find(x=>x.id===currentId);
+  const local=!!c&&isLocal(c.id);
+  const can=!!c&&(local||(!!me.uid&&(c.owner_id===me.uid||isStaff()||isCityEditor(c.id))));
+  box.classList.toggle('hidden',!can);
+  delBtn.classList.toggle('hidden',!local);
+  if(local)$('viActions').classList.add('hidden');
+};
+
+const fetchAll=async(table,col,val)=>{
+  const out=[];
+  for(let from=0;;from+=1000){
+    const r=await db.from(table).select('*').eq(col,val).order('id').range(from,from+999);
+    if(r.error)throw r.error;
+    out.push(...(r.data||[]));
+    if(!r.data||r.data.length<1000)break;
+  }
+  return out;
+};
+
+const buildBackup=async c=>{
+  const ents=await fetchAll('enterprises','city_id',c.id);
+  const vehs=await fetchAll('vehicles','city_id',c.id);
+  const rev={};
+  Object.keys(IMP_STATUS).forEach(k=>{rev[IMP_STATUS[k]]=k});
+  return{
+    __format:'transphoto_backup_v1',
+    cities:[{id:c.id,name:c.name,country:c.country,region:c.region||'',population:c.population==null?'':c.population,year:c.founded_year==null?'':String(c.founded_year),area:c.area_km2==null?'':c.area_km2,website:c.author_contacts||'',desc:c.description||''}],
+    systems:ents.map(e=>({id:e.id,cityId:c.id,name:e.name,types:e.transport_types||[],sysStatus:e.status,founded:e.founded_year==null?'':String(e.founded_year),depots:'',note:e.note||''})),
+    vehicles:vehs.map(v=>({systemId:v.enterprise_id,num:v.fleet_no||'',extra_num:v.extra_no||'',gos_num:v.plate_no||'',type:v.vehicle_type,model:v.model||'',serial:v.factory_no||'',year:v.build_year==null?'':String(v.build_year),vin:v.vin||'',start_date:v.start_date||'',arrived:v.arrived||'',decommissioned:v.written_off||'',status:rev[v.status]||v.status||'active',note:v.note||'',routes:''}))
+  };
+};
+
+const download=(name,obj)=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(obj)],{type:'application/json'}));
+  a.download=name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+
+const loadFile=async file=>{
+  let d;
+  try{d=JSON.parse(await file.text())}catch(e){alert('Невірний файл');return}
+  if(!d||FORMATS.indexOf(d.__format)<0||!Array.isArray(d.cities)||!d.cities.length){alert('Невірний формат файлу');return}
+  const list=readLocal();
+  let first=null;
+  d.cities.forEach(c=>{
+    const sys=(d.systems||[]).filter(s=>s.cityId===c.id);
+    const ids=new Set(sys.map(s=>s.id));
+    const backup={__format:'transphoto_backup_v1',cities:[c],systems:sys,vehicles:(d.vehicles||[]).filter(v=>ids.has(v.systemId))};
+    const i=list.findIndex(x=>x.backup.cities[0].name===c.name&&(x.backup.cities[0].country||'')===(c.country||''));
+    const entry={lid:i>=0?list[i].lid:'local_'+Date.now().toString(36)+Math.random().toString(36).slice(2,7),savedAt:Date.now(),backup};
+    if(i>=0)list[i]=entry;else list.push(entry);
+    if(!first)first=entry.lid;
+  });
+  if(!writeLocal(list)){alert('Не вдалося зберегти локально: сховище браузера переповнене або заблоковане');return}
+  await loadCities();
+  if(first)showCity(first);
+};
+
+const importLocal=async()=>{
+  const { data: s } = await db.auth.getSession();
+  if(!s.session){openModal('login');return}
+  const merged={__format:'transphoto_backup_v1',cities:[],systems:[],vehicles:[]};
+  readLocal().forEach(e=>{
+    merged.cities.push(...e.backup.cities);
+    merged.systems.push(...e.backup.systems);
+    merged.vehicles.push(...e.backup.vehicles);
+  });
+  $('importLog').textContent='Імпорт локальних міст...';
+  $('importClose').disabled=true;
+  openModal('import');
+  try{await runImport(merged)}catch(err){$('importLog').textContent='Помилка: '+(err.message||err)}
+  $('importClose').disabled=false;
+  entCity=null;
+  await loadCities();
+  const own=cities.filter(c=>c.owner_id===me.uid);
+  writeLocal(readLocal().filter(e=>!own.some(x=>x.name===e.backup.cities[0].name)));
+  offerImport();
+};
+
+const offerImport=()=>{
+  const n=readLocal().length;
+  if(!n||dismissed){impBar.style.display='none';return}
+  const t=document.createElement('span');
+  t.textContent='Знайдено локальні міста: '+n+'. Імпортувати їх у базу?';
+  const yes=mkBtn('Імпортувати');
+  const later=mkBtn('Пізніше');
+  const clear=mkBtn('Видалити локальні');
+  yes.addEventListener('click',importLocal);
+  later.addEventListener('click',()=>{dismissed=true;impBar.style.display='none'});
+  clear.addEventListener('click',()=>{
+    if(!confirm('Видалити всі локальні міста без імпорту?'))return;
+    writeLocal([]);
+    impBar.style.display='none';
+  });
+  impBar.replaceChildren(t,yes,later,clear);
+  impBar.style.display='flex';
+};
+
+const baseLoad=loadCities;
+loadCities=async function(){
+  offline=!(await pingDb());
+  applyUi();
+  if(offline){
+    impBar.style.display='none';
+    cities=readLocal().map(toCity);
+    editorsByCity={};
+    owners={};
+    fillList($('myCities'),cities);
+    drawTree();
+    if(!cities.some(c=>c.id===currentId))currentId=null;
+    renderCity();
+    return;
+  }
+  await baseLoad();
+  offerImport();
+};
+
+const baseRender=renderCity;
+renderCity=function(){
+  baseRender.apply(this,arguments);
+  syncCityButtons();
+};
+
+['loadEnterprises','loadVehicles','loadCityRoutes','loadPhotos'].forEach(n=>{
+  const f=window[n];
+  window[n]=function(){
+    if(isLocal(currentId))return Promise.resolve();
+    return f.apply(this,arguments);
+  };
+});
+
+loadBtn.addEventListener('click',()=>fileIn.click());
+fileIn.addEventListener('change',async e=>{
+  const f=e.target.files[0];
+  e.target.value='';
+  if(f)await loadFile(f);
+});
+
+saveBtn.addEventListener('click',async()=>{
+  const c=cities.find(x=>x.id===currentId);
+  if(!c)return;
+  saveBtn.disabled=true;
+  try{
+    let data;
+    if(isLocal(c.id)){const e=readLocal().find(x=>x.lid===c.id);data=e&&e.backup}
+    else data=await buildBackup(c);
+    if(!data)throw new Error('Немає даних');
+    download(fileName(data.cities[0].name),data);
+  }catch(err){alert('Помилка: '+(err.message||err))}
+  saveBtn.disabled=false;
+});
+
+delBtn.addEventListener('click',async()=>{
+  if(!isLocal(currentId)||!confirm('Видалити це місто з локальних?'))return;
+  writeLocal(readLocal().filter(x=>x.lid!==currentId));
+  currentId=null;
+  await loadCities();
+});
+
+setInterval(async()=>{if(offline&&await pingDb())await loadCities()},60000);
 
 </script>
 </body>
