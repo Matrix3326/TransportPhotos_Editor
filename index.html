@@ -8988,10 +8988,40 @@ renderCity=function(){
   syncCityButtons();
 };
 
+const localEntry=()=>readLocal().find(x=>x.lid===currentId);
+const localEntTypes=t=>(t||[]).map(x=>IMP_TYPE[x]||x).filter(x=>ENT_TYPES.some(y=>y.key===x)).slice(0,5);
 ['loadEnterprises','loadVehicles','loadCityRoutes','loadPhotos'].forEach(n=>{
   const f=window[n];
   window[n]=function(){
-    if(isLocal(currentId))return Promise.resolve();
+    if(isLocal(currentId)){
+      const e=localEntry();
+      const b=e&&e.backup;
+      if(n==='loadEnterprises'){
+        enterprises=b?(b.systems||[]).map(s=>({
+          id:s.id,city_id:currentId,owner_id:null,name:s.name,
+          transport_types:localEntTypes(s.types),
+          status:(k=>ENT_STATUSES.some(x=>x.key===k)?k:'active')(IMP_ENT_STATUS[s.sysStatus]||s.sysStatus),
+          founded_year:yearOrNull(s.founded),
+          reorganizations:null,
+          note:[s.depots,s.note].filter(x=>x&&String(x).trim()).join('\n')||null
+        })):[];
+        renderEnterprises();
+      }
+      if(n==='loadVehicles'){
+        vehicles=(b&&curEnt)?(b.vehicles||[]).filter(v=>v.systemId===curEnt.id).map((v,i)=>({
+          id:'localv_'+i,city_id:currentId,enterprise_id:v.systemId,
+          fleet_no:v.num||'',extra_no:v.extra_num||null,plate_no:v.gos_num||null,
+          vehicle_type:(k=>ENT_TYPES.some(t=>t.key===k)?k:'bus')(IMP_TYPE[v.type]||v.type),
+          model:v.model||'Невідома модель',factory_no:v.serial||null,
+          build_year:yearOrNull(v.year),vin:v.vin||null,
+          start_date:v.start_date||null,arrived:v.arrived||null,written_off:v.decommissioned||null,
+          status:IMP_STATUS[v.status]||'active',note:v.note||null
+        })):[];
+        $('vehEmpty').textContent='ТС поки немає';
+        renderVehicles();
+      }
+      return Promise.resolve();
+    }
     return f.apply(this,arguments);
   };
 });
