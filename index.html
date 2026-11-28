@@ -6683,7 +6683,7 @@ async function runImport(d) {
     const n = Number(t);
     return t === '' || isNaN(n) ? null : n;
   };
-  const st = { cities: 0, ents: 0, vehs: 0, skipped: 0, cityLimit: 0, noCity: 0, noEnt: 0 };
+  const st = { cities: 0, ents: 0, vehs: 0, skipped: 0, cityLimit: 0, noCity: 0, noEnt: 0, routes: 0, rtSkipped: 0, noEntRoute: 0 };
   const yr = v => {
     const m = String(v == null ? '' : v).match(/(\d{4})\s*$/);
     return m ? Number(m[1]) : null;
@@ -6742,6 +6742,7 @@ async function runImport(d) {
       transport_types: types,
       status: (k => ENT_STATUSES.some(x => x.key === k) ? k : 'active')(IMP_ENT_STATUS[sy.sysStatus] || sy.sysStatus),
       founded_year: yr(sy.founded),
+      reorganizations: txt(sy.reorg),
       note: [txt(sy.depots), txt(sy.note)].filter(Boolean).join('\n') || null
     }).select('id').single();
     if (r.error) throw r.error;
@@ -6797,7 +6798,51 @@ async function runImport(d) {
     }
   }
 
-  log('Готово.\nМіст: ' + st.cities + '\nПідприємств: ' + st.ents + '\nТС: ' + st.vehs +
+  const bySysR = {};
+  (d.routes || []).forEach(r => {
+    if (!entMap[r.systemId]) { st.noEntRoute++; return; }
+    (bySysR[r.systemId] = bySysR[r.systemId] || []).push(r);
+  });
+  for (const sid of Object.keys(bySysR)) {
+    const e = entMap[sid];
+    log('Маршрути: імпортовано ' + st.routes + '...');
+    const rr = await db.from('routes').select('line, name, transport, mode').eq('enterprise_id', e.id);
+    if (rr.error) throw rr.error;
+    const rkey = (l, t, n, m) => [l, t, n, m].map(x => String(x == null ? '' : x).trim()).join('|');
+    const haveR = new Set((rr.data || []).map(x => rkey(x.line, x.transport, x.name, x.mode)));
+    const rows = [];
+    bySysR[sid].forEach(r => {
+      const line = txt(r.num);
+      if (!line) { st.rtSkipped++; return; }
+      const type = (k => ENT_TYPES.some(t => t.key === k) ? k : 'bus')(IMP_TYPE[r.type] || r.type);
+      const mode = RT_MODES.some(m => m.key === r.mode) ? r.mode : 'regular';
+      const status = RT_STATUSES.some(s => s.key === r.status) ? r.status : 'active';
+      const k = rkey(line, type, txt(r.name), mode);
+      if (haveR.has(k)) { st.rtSkipped++; return; }
+      haveR.add(k);
+      rows.push({
+        city_id: e.city,
+        enterprise_id: e.id,
+        owner_id: uid,
+        line,
+        name: txt(r.name),
+        period: txt(r.period),
+        note: [txt(r.note), txt(r.operator) ? 'Оператор: ' + txt(r.operator) : ''].filter(Boolean).join('. ') || null,
+        status,
+        mode,
+        transport: type
+      });
+    });
+    for (let i = 0; i < rows.length; i += 50) {
+      const ins = await db.from('routes').insert(rows.slice(i, i + 50));
+      if (ins.error) throw ins.error;
+      st.routes += Math.min(50, rows.length - i);
+    }
+  }
+
+  log('Готово.\nМіст: ' + st.cities + '\nПідприємств: ' + st.ents + '\nМаршрутів: ' + st.routes + '\nТС: ' + st.vehs +
+    '\nМаршрутів пропущено (вже є або без лінії): ' + st.rtSkipped +
+    '\nМаршрутів без підприємства у файлі: ' + st.noEntRoute +
     '\nПропущено (вже є): ' + st.skipped +
     '\nПідприємств без міста у файлі: ' + st.noCity +
     '\nТС без підприємства: ' + st.noEnt +
@@ -8883,13 +8928,14 @@ const fetchAll=async(table,col,val)=>{
 const buildBackup=async c=>{
   const ents=await fetchAll('enterprises','city_id',c.id);
   const vehs=await fetchAll('vehicles','city_id',c.id);
+  const rts=await fetchAll('routes','city_id',c.id);
   const rev={};
   Object.keys(IMP_STATUS).forEach(k=>{rev[IMP_STATUS[k]]=k});
   return{
     __format:'transphoto_backup_v1',
     cities:[{id:c.id,name:c.name,country:c.country,region:c.region||'',population:c.population==null?'':c.population,year:c.founded_year==null?'':String(c.founded_year),area:c.area_km2==null?'':c.area_km2,website:c.author_contacts||'',desc:c.description||''}],
-    systems:ents.map(e=>({id:e.id,cityId:c.id,name:e.name,types:e.transport_types||[],sysStatus:e.status,founded:e.founded_year==null?'':String(e.founded_year),depots:'',note:e.note||''})),
-    vehicles:vehs.map(v=>({systemId:v.enterprise_id,num:v.fleet_no||'',extra_num:v.extra_no||'',gos_num:v.plate_no||'',type:v.vehicle_type,model:v.model||'',serial:v.factory_no||'',year:v.build_year==null?'':String(v.build_year),vin:v.vin||'',start_date:v.start_date||'',arrived:v.arrived||'',decommissioned:v.written_off||'',status:rev[v.status]||v.status||'active',note:v.note||'',routes:''}))
+    systems:ents.map(e=>({id:e.id,cityId:c.id,name:e.name,types:e.transport_types||[],sysStatus:e.status,founded:e.founded_year==null?'':String(e.founded_year),depots:'',reorg:e.reorganizations||'',note:e.note||''})),
+    routes:rts.map(r=>({id:r.id,cityId:c.id,systemId:r.enterprise_id,num:r.line,name:r.name||'',type:r.transport||'bus',status:r.status||'active',operator:'',mode:r.mode||'regular',period:r.period||'',note:r.note||''})),vehicles:vehs.map(v=>({systemId:v.enterprise_id,num:v.fleet_no||'',extra_num:v.extra_no||'',gos_num:v.plate_no||'',type:v.vehicle_type,model:v.model||'',serial:v.factory_no||'',year:v.build_year==null?'':String(v.build_year),vin:v.vin||'',start_date:v.start_date||'',arrived:v.arrived||'',decommissioned:v.written_off||'',status:rev[v.status]||v.status||'active',note:v.note||'',routes:''}))
   };
 };
 
@@ -8912,7 +8958,7 @@ const loadFile=async file=>{
   d.cities.forEach(c=>{
     const sys=(d.systems||[]).filter(s=>s.cityId===c.id);
     const ids=new Set(sys.map(s=>s.id));
-    const backup={__format:'transphoto_backup_v1',cities:[c],systems:sys,vehicles:(d.vehicles||[]).filter(v=>ids.has(v.systemId))};
+    const backup={__format:'transphoto_backup_v1',cities:[c],systems:sys,routes:(d.routes||[]).filter(r=>ids.has(r.systemId)),vehicles:(d.vehicles||[]).filter(v=>ids.has(v.systemId))};
     const i=list.findIndex(x=>x.backup.cities[0].name===c.name&&(x.backup.cities[0].country||'')===(c.country||''));
     const entry={lid:i>=0?list[i].lid:'local_'+Date.now().toString(36)+Math.random().toString(36).slice(2,7),savedAt:Date.now(),backup};
     if(i>=0)list[i]=entry;else list.push(entry);
@@ -8926,11 +8972,12 @@ const loadFile=async file=>{
 const importLocal=async()=>{
   const { data: s } = await db.auth.getSession();
   if(!s.session){openModal('login');return}
-  const merged={__format:'transphoto_backup_v1',cities:[],systems:[],vehicles:[]};
+  const merged={__format:'transphoto_backup_v1',cities:[],systems:[],routes:[],vehicles:[]};
   readLocal().forEach(e=>{
     merged.cities.push(...e.backup.cities);
     merged.systems.push(...e.backup.systems);
     merged.vehicles.push(...e.backup.vehicles);
+    merged.routes.push(...(e.backup.routes||[]));
   });
   $('importLog').textContent='Імпорт локальних міст...';
   $('importClose').disabled=true;
@@ -8940,12 +8987,7 @@ const importLocal=async()=>{
   entCity=null;
   await loadCities();
   const own=cities.filter(c=>c.owner_id===me.uid);
-  writeLocal(readLocal().filter(e=>!own.some(x=>x.name===e.backup.cities[0].name)));
-  offerImport();
-};
-
-const offerImport=()=>{
-  const n=readLocal().length;
+  writeLocal(readLocal().filter(e=>!own.some(x=>x.name===e.backup.cities[0].name)));routes:{key:'routes',toRow:(r,lid)=>({id:r.id,city_id:lid,enterprise_id:r.systemId,owner_id:null,line:r.num,name:r.name||null,period:r.period||null,note:r.note||null,status:r.status||'active',mode:r.mode||'regular',transport:r.type||'bus'}),fromRow:r=>({id:r.id,cityId:r.city_id,systemId:r.enterprise_id,num:r.line,name:r.name||'',type:r.transport||'bus',status:r.status||'active',operator:'',mode:r.mode||'regular',period:r.period||'',note:r.note||''}),newId:'lr'}
   if(!n||dismissed){impBar.style.display='none';return}
   const t=document.createElement('span');
   t.textContent='Знайдено локальні міста: '+n+'. Імпортувати їх у базу?';
