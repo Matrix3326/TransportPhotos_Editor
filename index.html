@@ -8987,7 +8987,12 @@ const importLocal=async()=>{
   entCity=null;
   await loadCities();
   const own=cities.filter(c=>c.owner_id===me.uid);
-  writeLocal(readLocal().filter(e=>!own.some(x=>x.name===e.backup.cities[0].name)));routes:{key:'routes',toRow:(r,lid)=>({id:r.id,city_id:lid,enterprise_id:r.systemId,owner_id:null,line:r.num,name:r.name||null,period:r.period||null,note:r.note||null,status:r.status||'active',mode:r.mode||'regular',transport:r.type||'bus'}),fromRow:r=>({id:r.id,cityId:r.city_id,systemId:r.enterprise_id,num:r.line,name:r.name||'',type:r.transport||'bus',status:r.status||'active',operator:'',mode:r.mode||'regular',period:r.period||'',note:r.note||''}),newId:'lr'}
+  writeLocal(readLocal().filter(e=>!own.some(x=>x.name===e.backup.cities[0].name)));
+  offerImport();
+};
+
+const offerImport=()=>{
+  const n=readLocal().length;
   if(!n||dismissed){impBar.style.display='none';return}
   const t=document.createElement('span');
   t.textContent='Знайдено локальні міста: '+n+'. Імпортувати їх у базу?';
@@ -9061,7 +9066,7 @@ const rowToVeh=r=>({id:r.id,systemId:r.enterprise_id,num:r.fleet_no||'',extra_nu
 const TB={
   enterprises:{key:'systems',toRow:entToRow,fromRow:rowToEnt,newId:'lent'},
   vehicles:{key:'vehicles',toRow:vehToRow,fromRow:rowToVeh,newId:'lv'},
-  routes:{key:'routes',toRow:(r,lid)=>({...r,city_id:lid}),fromRow:r=>{const {city_id,...x}=r;return x},newId:'lr'}
+  routes:{key:'routes',toRow:(r,lid)=>({id:r.id,city_id:lid,enterprise_id:r.systemId,owner_id:null,line:r.num,name:r.name||null,period:r.period||null,note:r.note||null,status:r.status||'active',mode:r.mode||'regular',transport:r.type||'bus'}),fromRow:r=>({id:r.id,cityId:r.city_id,systemId:r.enterprise_id,num:r.line,name:r.name||'',type:r.transport||'bus',status:r.status||'active',operator:'',mode:r.mode||'regular',period:r.period||'',note:r.note||''}),newId:'lr'}
 };
 
 const runLocal=(table,st)=>{
