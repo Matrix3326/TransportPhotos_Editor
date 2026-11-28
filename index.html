@@ -6764,14 +6764,13 @@ async function runImport(d) {
     const have = new Set((r.data || []).map(x => vkey(x.fleet_no, x.plate_no, x.model)));
     const rows = [];
     bySys[sid].forEach(v => {
-      const fleet = txt(v.num);
-      const model = txt(v.model);
+      const fleet = txt(v.num) || '';
+      const model = txt(v.model) || 'Невідома модель';
       const k = vkey(fleet, txt(v.gos_num), model);
-      if (!fleet || !model || have.has(k)) {
+      if (have.has(k)) {
         st.skipped++;
         return;
       }
-      have.add(k);
       rows.push({
         city_id: e.city,
         enterprise_id: e.id,
