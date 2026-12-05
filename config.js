@@ -2,7 +2,7 @@
 window.APP_CONFIG = {
   // true  — замість усіх фотографій показується сіра заглушка
   // false — показуються справжні фото
-  photoPlaceholder: true,
+  photoPlaceholder: false,
 
   // Скільки міст можна імпортувати з файлу (для не-адмінів). 0 = без ліміту.
   importCityLimit: 5
