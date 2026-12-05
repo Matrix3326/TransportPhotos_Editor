@@ -2947,7 +2947,9 @@ body.maintenance-active{overflow:hidden}
 .ph-more-vehicles:hover{color:var(--text);background:var(--surface-2)}
 @media(max-width:800px){.pp-wrap{padding:12px}.pp-img,.pp-img img{max-height:70dvh}.pp-control{width:36px;height:36px}.pp-back{left:5px;top:5px}.pp-fullscreen{right:5px;top:5px}.pp-next{right:5px}.pp-meta{justify-content:flex-start}.pp-meta>span{flex:1 1 42%}.pp-meta .pp-vote{flex:0 0 auto}.pp-cols{grid-template-columns:minmax(0,1fr);gap:18px}.pp-veh-row{grid-template-columns:minmax(0,1fr) 40px;gap:8px 10px}.pp-veh-context,.pp-veh-id{grid-column:1}.pp-veh-info{grid-column:2;grid-row:1 / span 2}.pp-veh-row .pp-route{grid-column:1 / -1;justify-self:start}}
 
-.pp-veh-detail-wrap{width:100%;min-width:0}.pp-veh-inline{width:100%;padding:14px 0 18px;border-bottom:1px solid var(--border)}.pp-veh-inline.hidden{display:none}.pp-veh-inline .veh-quick-location{margin-bottom:12px}.pp-veh-inline .veh-quick-heading{margin-bottom:12px}.pp-veh-inline-loading{padding:10px 0;color:var(--muted)}@media(max-width:600px){.pp-veh-inline{padding:10px 0 14px}.pp-veh-inline .veh-quick-heading{gap:8px;flex-wrap:wrap}.pp-veh-inline .veh-quick-badge{min-height:40px;font-size:18px;padding:0 9px}.pp-veh-inline .veh-quick-name b{font-size:18px}.pp-veh-inline .veh-quick-close{width:34px;height:34px}.pp-veh-inline .veh-quick-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}</style>
+.pp-veh-detail-wrap{width:100%;min-width:0}.pp-veh-inline{width:100%;padding:14px 0 18px;border-bottom:1px solid var(--border)}.pp-veh-inline.hidden{display:none}.pp-veh-inline .veh-quick-location{margin-bottom:12px}.pp-veh-inline .veh-quick-heading{margin-bottom:12px}.pp-veh-inline-loading{padding:10px 0;color:var(--muted)}@media(max-width:600px){.pp-veh-inline{padding:10px 0 14px}.pp-veh-inline .veh-quick-heading{gap:8px;flex-wrap:wrap}.pp-veh-inline .veh-quick-badge{min-height:40px;font-size:18px;padding:0 9px}.pp-veh-inline .veh-quick-name b{font-size:18px}.pp-veh-inline .veh-quick-close{width:34px;height:34px}.pp-veh-inline .veh-quick-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}#openPhotoUp,#myUpload,#pvEdit,.country-flag-form{display:none !important}
+.nav-avatar-locked{cursor:default}
+</style>
 </head>
 <body>
 <div id="maintenanceScreen" class="maintenance-screen hidden" role="status" aria-live="polite" aria-hidden="true">
@@ -2970,10 +2972,10 @@ body.maintenance-active{overflow:hidden}
     <div class="user-wrap">
       <div class="profile" id="profileBtn">
         <span id="staffPendingDot" class="staff-pending-dot hidden" aria-label="Є заявки на розгляд"></span>
-        <label class="avatar" title="Змінити аватар">
+        <div class="avatar nav-avatar-locked">
           <img id="navAvatar" alt="">
-          <input id="avatarChange" type="file" accept="image/jpeg,image/png,image/webp" hidden>
-        </label>
+          <input id="avatarChange" type="file" accept="image/jpeg,image/png,image/webp" hidden disabled>
+        </div>
         <span id="navName"></span>
         <span id="navBadge" class="badge hidden"></span>
         <i class="um-caret"></i>
@@ -3377,8 +3379,8 @@ body.maintenance-active{overflow:hidden}
       <input id="regUsername" type="text" placeholder="Нік (3–20, a-z, 0-9, _)" autocomplete="username" minlength="3" maxlength="20" required>
       <input id="regEmail" type="email" placeholder="Email" autocomplete="email" required>
       <input id="regPassword" type="password" placeholder="Пароль (8–64, a-z, 0-9)" autocomplete="new-password" minlength="8" maxlength="64" required>
-      <label class="file">Аватар (необов'язково, до 2 МБ)
-        <input id="regAvatar" type="file" accept="image/jpeg,image/png,image/webp">
+      <label class="file hidden" hidden>Аватар (необов'язково, до 2 МБ)
+        <input id="regAvatar" type="file" accept="image/jpeg,image/png,image/webp" disabled>
       </label>
       <button class="btn dark" id="regSubmit" type="submit">Створити акаунт</button>
       <p id="regMsg" class="msg"></p>
@@ -3649,6 +3651,7 @@ body.maintenance-active{overflow:hidden}
   </div>
 </div>
 
+<script src="config.js"></script>
 <script src="uk.js"></script>
 <script src="ru.js"></script>
 <script src="en.js"></script>
@@ -3703,6 +3706,28 @@ const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
     detectSessionInUrl: false
   }
 });
+
+const APP_CFG = Object.assign({ photoPlaceholder: false, importCityLimit: 5 }, window.APP_CONFIG || {});
+const PHOTO_PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><rect width="640" height="400" fill="#3a3f4a"/><g fill="none" stroke="#8b92a1" stroke-width="10" stroke-linejoin="round"><rect x="220" y="140" width="200" height="130" rx="18"/><circle cx="320" cy="205" r="38"/></g><path d="M270 140l16-26h68l16 26z" fill="#8b92a1"/></svg>');
+(() => {
+  const real = db.storage;
+  const origFrom = real.from.bind(real);
+  const lockedFrom = bucket => {
+    const b = origFrom(bucket);
+    return new Proxy(b, { get(t, k) {
+      if (k === 'upload' || k === 'update') return async () => ({ data: null, error: { message: 'Завантаження файлів вимкнено' } });
+      if (k === 'getPublicUrl' && bucket === 'photos' && APP_CFG.photoPlaceholder) return () => ({ data: { publicUrl: PHOTO_PLACEHOLDER } });
+      const v = t[k];
+      return typeof v === 'function' ? v.bind(t) : v;
+    } });
+  };
+  const lockedStorage = new Proxy(real, { get(t, k) {
+    if (k === 'from') return lockedFrom;
+    const v = t[k];
+    return typeof v === 'function' ? v.bind(t) : v;
+  } });
+  Object.defineProperty(db, 'storage', { configurable: true, get: () => lockedStorage });
+})();
 
 const $ = id => document.getElementById(id);
 function makeUiIcon(name, small=false) {
@@ -3866,6 +3891,7 @@ function checkFile(file) {
 }
 
 async function uploadAvatar(uid, file) {
+  return null; // зміна аватарів вимкнена
   const path = uid + '/avatar';
   const up = await db.storage.from('avatars').upload(path, file, { upsert: true, contentType: file.type });
   if (up.error) return up.error;
@@ -4173,6 +4199,7 @@ $('registerForm').addEventListener('submit', async e => {
 $('avatarChange').addEventListener('change', async e => {
   const file = e.target.files[0];
   e.target.value = '';
+  return; // зміна аватарів вимкнена
   if (!file) return;
   if (checkFile(file)) return;
   const { data } = await db.auth.getSession();
@@ -6683,23 +6710,51 @@ async function runImport(d) {
     const n = Number(t);
     return t === '' || isNaN(n) ? null : n;
   };
-  const st = { cities: 0, ents: 0, vehs: 0, skipped: 0, cityLimit: 0, noCity: 0, noEnt: 0, routes: 0, rtSkipped: 0, noEntRoute: 0 };
+  const st = { cities: 0, ents: 0, vehs: 0, skipped: 0, cityLimit: 0, noCity: 0, noEnt: 0, routes: 0, rtSkipped: 0, noEntRoute: 0, failed: 0, firstError: '' };
+  const fail = e => { st.failed++; if (!st.firstError) st.firstError = (e && (e.message || e.details)) || String(e); };
   const yr = v => {
     const m = String(v == null ? '' : v).match(/(\d{4})\s*$/);
     return m ? Number(m[1]) : null;
   };
+  // Supabase віддає максимум 1000 рядків за запит — читаємо сторінками
+  const fetchAll = async make => {
+    const out = [];
+    for (let from = 0; ; from += 1000) {
+      const r = await make().range(from, from + 999);
+      if (r.error) throw r.error;
+      out.push(...(r.data || []));
+      if ((r.data || []).length < 1000) break;
+    }
+    return out;
+  };
+  // пачка по 50; якщо пачка впала — пробуємо кожен рядок окремо, імпорт не зупиняється
+  const insertRows = async (table, rows) => {
+    let ok = 0;
+    for (let i = 0; i < rows.length; i += 50) {
+      const chunk = rows.slice(i, i + 50);
+      const ins = await db.from(table).insert(chunk);
+      if (!ins.error) { ok += chunk.length; continue; }
+      for (const row of chunk) {
+        const one = await db.from(table).insert(row);
+        if (one.error) fail(one.error); else ok++;
+      }
+    }
+    return ok;
+  };
+  const limitCfg = Number(APP_CFG.importCityLimit);
+  const cityLimit = Number.isFinite(limitCfg) ? limitCfg : 5;
   const cityMap = {};
   const entMap = {};
+  const own = cities.filter(x => x.owner_id === uid);
 
   for (const c of d.cities || []) {
     log('Міста: ' + c.name + '...');
-    const own = cities.filter(x => x.owner_id === uid);
     const ex = own.find(x => x.name === c.name);
     if (ex) {
       cityMap[c.id] = ex.id;
       continue;
     }
-    if (own.length + st.cities >= 5 && !isStaff()) {
+    if (cityLimit > 0 && own.length >= cityLimit && !isStaff()) {
       st.cityLimit++;
       continue;
     }
@@ -6714,8 +6769,9 @@ async function runImport(d) {
       author_contacts: txt(c.website),
       description: txt(c.desc)
     }).select('id').single();
-    if (r.error) throw r.error;
+    if (r.error) { fail(r.error); continue; }
     cityMap[c.id] = r.data.id;
+    own.push({ id: r.data.id, name: c.name, owner_id: uid });
     st.cities++;
   }
 
@@ -6725,9 +6781,8 @@ async function runImport(d) {
     if (!cid) { st.noCity++; continue; }
     log('Підприємства: ' + sy.name + '...');
     if (!existEnt[cid]) {
-      const r = await db.from('enterprises').select('id, name').eq('city_id', cid);
-      if (r.error) throw r.error;
-      existEnt[cid] = r.data || [];
+      try { existEnt[cid] = await fetchAll(() => db.from('enterprises').select('id, name').eq('city_id', cid).order('id')); }
+      catch (err) { fail(err); continue; }
     }
     const ex = existEnt[cid].find(x => x.name === sy.name);
     if (ex) {
@@ -6745,7 +6800,7 @@ async function runImport(d) {
       reorganizations: txt(sy.reorg),
       note: [txt(sy.depots), txt(sy.note)].filter(Boolean).join('\n') || null
     }).select('id').single();
-    if (r.error) throw r.error;
+    if (r.error) { fail(r.error); continue; }
     entMap[sy.id] = { id: r.data.id, city: cid };
     existEnt[cid].push({ id: r.data.id, name: sy.name });
     st.ents++;
@@ -6759,10 +6814,11 @@ async function runImport(d) {
   for (const sid of Object.keys(bySys)) {
     const e = entMap[sid];
     log('ТС: імпортовано ' + st.vehs + '...');
-    const r = await db.from('vehicles').select('fleet_no, plate_no, model').eq('enterprise_id', e.id);
-    if (r.error) throw r.error;
+    let existing;
+    try { existing = await fetchAll(() => db.from('vehicles').select('fleet_no, plate_no, model').eq('enterprise_id', e.id).order('id')); }
+    catch (err) { fail(err); continue; }
     const vkey = (f, p, m) => [f, p, m].map(x => String(x == null ? '' : x).trim()).join('|');
-    const have = new Set((r.data || []).map(x => vkey(x.fleet_no, x.plate_no, x.model)));
+    const have = new Set(existing.map(x => vkey(x.fleet_no, x.plate_no, x.model)));
     const rows = [];
     bySys[sid].forEach(v => {
       const fleet = txt(v.num) || '';
@@ -6791,11 +6847,7 @@ async function runImport(d) {
         note: [txt(v.note), v.routes && String(v.routes).trim() ? 'Маршрути: ' + String(v.routes).trim() : ''].filter(Boolean).join('. ') || null
       });
     });
-    for (let i = 0; i < rows.length; i += 50) {
-      const ins = await db.from('vehicles').insert(rows.slice(i, i + 50));
-      if (ins.error) throw ins.error;
-      st.vehs += Math.min(50, rows.length - i);
-    }
+    st.vehs += await insertRows('vehicles', rows);
   }
 
   const bySysR = {};
@@ -6806,10 +6858,11 @@ async function runImport(d) {
   for (const sid of Object.keys(bySysR)) {
     const e = entMap[sid];
     log('Маршрути: імпортовано ' + st.routes + '...');
-    const rr = await db.from('routes').select('line, name, transport, mode').eq('enterprise_id', e.id);
-    if (rr.error) throw rr.error;
+    let existingR;
+    try { existingR = await fetchAll(() => db.from('routes').select('line, name, transport, mode').eq('enterprise_id', e.id).order('id')); }
+    catch (err) { fail(err); continue; }
     const rkey = (l, t, n, m) => [l, t, n, m].map(x => String(x == null ? '' : x).trim()).join('|');
-    const haveR = new Set((rr.data || []).map(x => rkey(x.line, x.transport, x.name, x.mode)));
+    const haveR = new Set(existingR.map(x => rkey(x.line, x.transport, x.name, x.mode)));
     const rows = [];
     bySysR[sid].forEach(r => {
       const line = txt(r.num);
@@ -6833,11 +6886,7 @@ async function runImport(d) {
         transport: type
       });
     });
-    for (let i = 0; i < rows.length; i += 50) {
-      const ins = await db.from('routes').insert(rows.slice(i, i + 50));
-      if (ins.error) throw ins.error;
-      st.routes += Math.min(50, rows.length - i);
-    }
+    st.routes += await insertRows('routes', rows);
   }
 
   log('Готово.\nМіст: ' + st.cities + '\nПідприємств: ' + st.ents + '\nМаршрутів: ' + st.routes + '\nТС: ' + st.vehs +
@@ -6846,7 +6895,8 @@ async function runImport(d) {
     '\nПропущено (вже є): ' + st.skipped +
     '\nПідприємств без міста у файлі: ' + st.noCity +
     '\nТС без підприємства: ' + st.noEnt +
-    (st.cityLimit ? '\nМіст пропущено через ліміт 5: ' + st.cityLimit : '') +
+    (st.cityLimit ? '\nМіст пропущено через ліміт ' + cityLimit + ': ' + st.cityLimit : '') +
+    (st.failed ? '\nПомилок запису: ' + st.failed + ' (перша: ' + st.firstError + ')' : '') +
     '\nФото з файлу не імпортуються.');
 }
 
@@ -6869,7 +6919,7 @@ $('importFile').addEventListener('change', async e => {
   $('importClose').disabled = true;
   openModal('import');
   try {
-    await runImport(JSON.parse(await file.text()));
+    await runImport(JSON.parse((await file.text()).replace(/^\uFEFF/, '')));
   } catch (err) {
     $('importLog').textContent = 'Помилка: ' + (err.message || err);
   }
@@ -7752,8 +7802,8 @@ function countryFlagMarker(country){return COUNTRY_FLAG_MARKER+encodeURIComponen
 function parseCountryFlagRequest(message){if(typeof message!=='string'||!message.startsWith(COUNTRY_FLAG_REQUEST_PREFIX))return null;try{return JSON.parse(decodeURIComponent(message.slice(COUNTRY_FLAG_REQUEST_PREFIX.length)))}catch(error){return null}}
 function applyApprovedCountryFlagsToDom(){document.querySelectorAll('img.country-flag[data-country]').forEach(img=>{img.src=countryFlagSource(img.dataset.country)})}
 async function refreshApprovedCountryFlags(){const {data,error}=await db.functions.invoke('list-country-flags',{method:'GET'});if(error||!data||!Array.isArray(data.flags))return;countryFlagCache.clear();for(const flag of data.flags){if(typeof flag.country!=='string'||typeof flag.url!=='string')continue;countryFlagCache.set(countryFlagKey(flag.country),flag.url)}applyApprovedCountryFlagsToDom()}
-function updateCountryFlagControls(){const input=$('countryFlagFile'),preview=$('countryFlagPreview'),send=$('countryFlagSend'),msg=$('countryFlagMsg'),form=document.querySelector('.country-flag-form');if(!input||!preview||!send)return;input.value='';preview.removeAttribute('src');preview.classList.add('hidden');send.classList.add('hidden');msg.textContent='';form.classList.toggle('hidden',countryFlagKind($('countryTitle').textContent)!=='custom');$('countryFlagChoose').disabled=!me.uid;if(!me.uid)$('countryFlagChoose').title=tr('Увійдіть, щоб запропонувати прапор')}
-$('countryFlagChoose').addEventListener('click',()=>{if(!me.uid){openModal('login');return}$('countryFlagFile').click()});
+function updateCountryFlagControls(){const input=$('countryFlagFile'),preview=$('countryFlagPreview'),send=$('countryFlagSend'),msg=$('countryFlagMsg'),form=document.querySelector('.country-flag-form');if(!input||!preview||!send)return;input.value='';preview.removeAttribute('src');preview.classList.add('hidden');send.classList.add('hidden');msg.textContent='';form.classList.add('hidden');$('countryFlagChoose').disabled=!me.uid;if(!me.uid)$('countryFlagChoose').title=tr('Увійдіть, щоб запропонувати прапор')}
+$('countryFlagChoose').addEventListener('click',()=>{});
 $('countryFlagFile').addEventListener('change',()=>{const file=$('countryFlagFile').files&&$('countryFlagFile').files[0],preview=$('countryFlagPreview'),send=$('countryFlagSend'),msg=$('countryFlagMsg');msg.textContent='';if(!file){preview.classList.add('hidden');send.classList.add('hidden');return}if(!/^image\/(png|jpeg|webp)$/.test(file.type)||file.size>5*1024*1024){msg.textContent=tr('Оберіть зображення до 5 МБ');$('countryFlagFile').value='';preview.classList.add('hidden');send.classList.add('hidden');return}preview.src=URL.createObjectURL(file);preview.classList.remove('hidden');send.classList.remove('hidden')});
 $('countryFlagSend').addEventListener('click',async()=>{const file=$('countryFlagFile').files&&$('countryFlagFile').files[0],country=$('countryTitle').textContent.trim(),button=$('countryFlagSend'),msg=$('countryFlagMsg');if(!me.uid||!file||!country)return;button.disabled=true;msg.textContent=tr('Завантаження…');let path='',functionCallStarted=false;try{const ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'}[file.type];if(!ext)throw new Error(tr('Оберіть прапор у форматі PNG, JPG або WEBP'));path=me.uid+'/country-flags/'+Date.now()+'_'+Math.random().toString(36).slice(2,8)+'.'+ext;const uploaded=await db.storage.from('photos').upload(path,file,{contentType:file.type,cacheControl:'31536000'});if(uploaded.error)throw new Error('Storage upload: '+uploaded.error.message);functionCallStarted=true;const submission=await db.functions.invoke('submit-country-flag',{body:{country,path}});if(submission.error){const context=submission.error.context;let detail='';if(context instanceof Response)detail=await context.clone().json().then(value=>[value.error,value.stage,value.message].filter(Boolean).join(' · ')).catch(()=> '');else if(context&&context.message)detail=context.message;const message=detail||submission.error.message||'Edge Function error';if(/Failed to send a request|Failed to fetch|NetworkError/i.test(message))throw new Error(tr('Не вдалося з’єднатися з функцією подання прапора. Перевірте, що Edge Function розгорнута і запущена. Подробиці: Supabase → Edge Functions → Logs.'));throw new Error(message)}msg.textContent=tr('Прапор надіслано адміністрації на розгляд');button.classList.add('hidden');$('countryFlagFile').value='';await refreshStaffPendingDot()}catch(error){if(path&&!functionCallStarted)await db.storage.from('photos').remove([path]);msg.textContent=error&&error.message||tr('Не вдалося надіслати заявку')}finally{button.disabled=false}});
 async function loadCountryFlagRequests(){if(!isStaff()||!me.uid)return;const list=$('countryFlagReqList'),empty=$('countryFlagReqEmpty'),{data,error}=await db.from('notifications').select('id,message,created_at').eq('user_id',me.uid).like('message',COUNTRY_FLAG_REQUEST_PREFIX+'%').order('created_at',{ascending:false});if(error){list.textContent=error.message;empty.classList.add('hidden');return}const requests=(data||[]).map(row=>({row,...parseCountryFlagRequest(row.message)})).filter(item=>item.country&&item.path&&item.author_id);const cards=requests.map(request=>{const card=document.createElement('div');card.className='notif-item country-flag-req';const img=document.createElement('img');img.className='country-flag-req-img';img.src=db.storage.from('photos').getPublicUrl(request.path).data.publicUrl;img.alt=request.country;const info=document.createElement('div');info.className='acc-info';const title=document.createElement('p'),strong=document.createElement('b');strong.textContent=request.country;title.appendChild(strong);const author=document.createElement('small');author.textContent=(request.author_name||'Користувач')+' · '+new Date(request.created_at||request.row.created_at).toLocaleString('uk-UA');info.append(title,author);const approve=document.createElement('button');approve.type='button';approve.className='btn green';approve.textContent='Прийняти';approve.addEventListener('click',()=>reviewCountryFlag(request,'approve'));const reject=document.createElement('button');reject.type='button';reject.className='btn danger';reject.textContent='Відхилити';reject.addEventListener('click',()=>reviewCountryFlag(request,'reject'));card.append(img,info,approve,reject);return card});list.replaceChildren(...cards);empty.classList.toggle('hidden',cards.length>0)}
@@ -7853,6 +7903,7 @@ function upReset() {
 function syncPhotoAuthorField(){const own=$('phOwn').checked,wrap=$('phAuthorWrap'),input=$('phAuthorName');wrap.classList.toggle('hidden',own);input.required=!own;if(own)input.value=''}
 
 async function openPhotoForm(p) {
+  return; // публікація фото вимкнена
   const { data: s } = await db.auth.getSession();
   if (!s.session) {
     openModal('login');
@@ -8561,8 +8612,7 @@ function openPhoto(p, navigation = []) {
     side.push(ppAct('complaint',tr('Скарга на порушення правил'),()=>askReason(tr('Скарга на порушення правил'),reason=>submitPhotoReport(p,'rule_violation',reason))));
   }
   if (me.uid && (p.owner_id === me.uid || isPhotoMod())) {
-    side.push(ppAct('pencil', 'Редагувати', () => openPhotoForm(p)));
-    side.push(ppAct('trash', 'Видалити', async (b, s) => {
+        side.push(ppAct('trash', 'Видалити', async (b, s) => {
       if(p.status==='approved'&&p.owner_id!==me.uid){
         await deletePhotoWithReason(p,async()=>{closePhoto();await loadPhotos()});
         return;
