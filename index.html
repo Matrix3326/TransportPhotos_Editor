@@ -3711,6 +3711,7 @@ const APP_CFG = Object.assign({ photoPlaceholder: false, importCityLimit: 5 }, w
 const PHOTO_PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><rect width="640" height="400" fill="#3a3f4a"/><g fill="none" stroke="#8b92a1" stroke-width="10" stroke-linejoin="round"><rect x="220" y="140" width="200" height="130" rx="18"/><circle cx="320" cy="205" r="38"/></g><path d="M270 140l16-26h68l16 26z" fill="#8b92a1"/></svg>');
 (() => {
   const real = db.storage;
+  window.__rawStorage = real; // оригинальный storage, нужен только для сжатия владельцем
   const origFrom = real.from.bind(real);
   const lockedFrom = bucket => {
     const b = origFrom(bucket);
@@ -8862,30 +8863,36 @@ async function shrinkBlob(blob){
 }
 async function compressAllPhotos(log){
   const LIMIT=1024*1024;
-  let from=0,done=0,skipped=0,failed=0,saved=0;
+  const raw=window.__rawStorage||db.storage;
+  let from=0,done=0,skipped=0,failed=0,saved=0,firstErr='';
+  const stat=(prefix)=>log((prefix||'')+'Стиснуто: '+done+', пропущено: '+skipped+', помилок: '+failed+', зекономлено: '+(saved/1048576).toFixed(1)+' МБ'+(firstErr?' | перша помилка: '+firstErr:''));
   for(;;){
     const {data,error}=await db.from('photos').select('id,path').order('created_at').range(from,from+49);
     if(error){log('Помилка: '+error.message);return}
     if(!data.length)break;
     for(const p of data){
       try{
-        const url=db.storage.from('photos').getPublicUrl(p.path).data.publicUrl;
+        const url=raw.from('photos').getPublicUrl(p.path).data.publicUrl;
         const res=await fetch(url,{cache:'no-store'});
         if(!res.ok)throw new Error('HTTP '+res.status);
         const src=await res.blob();
         if(src.size<=LIMIT){skipped++;continue}
         const out=await shrinkBlob(src);
         if(!out)throw new Error('не вдалося стиснути');
-        const up=await db.storage.from('photos').upload(p.path,out.blob,{upsert:true,contentType:out.mime,cacheControl:'31536000'});
+        const up=await raw.from('photos').upload(p.path,out.blob,{upsert:true,contentType:out.mime,cacheControl:'31536000'});
         if(up.error)throw up.error;
         done++;saved+=src.size-out.blob.size;
-      }catch(e){failed++;console.error(p.path,e)}
-      log('Стиснуто: '+done+', пропущено: '+skipped+', помилок: '+failed+', зекономлено: '+(saved/1048576).toFixed(1)+' МБ');
+      }catch(e){
+        failed++;
+        if(!firstErr)firstErr=(e&&e.message)||String(e);
+        console.error(p.path,e);
+      }
+      stat();
     }
     if(data.length<50)break;
     from+=50;
   }
-  log('Готово. Стиснуто: '+done+', пропущено: '+skipped+', помилок: '+failed+', зекономлено: '+(saved/1048576).toFixed(1)+' МБ');
+  stat('Готово. ');
 }
 (function(){
   const btn=document.createElement('button');
